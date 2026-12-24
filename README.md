@@ -28,6 +28,7 @@ files keep their original BOMs and line endings.
 | `archive/content/`       | Cut and never-integrated country content, including the Dread submods and Wagner          |
 | `archive/systems/`       | Cut or prototype game systems: space, trade, internal factions, officer corps, and more   |
 | `archive/oobs/`          | Order-of-battle source material, mostly Military Balance PDFs and spreadsheets            |
+| `archive/models/`        | Unit models (and their textures) no mod entity loads, kept at their original mod paths    |
 | `archive/gfx-templates/` | Layered source files (psd/psb/ai) for mod graphics                                        |
 | `archive/spreadsheets/`  | Balance and economy workbooks                                                             |
 | `archive/reference/`     | Loose reference: world map, state category cheat sheet, subideology guides, editor syntax |
