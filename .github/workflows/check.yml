@@ -1,0 +1,48 @@
+name: Check
+
+# Runs the pre-commit hooks and the script tests. The archives are kept as they
+# are, so a pull request that only touches them starts nothing.
+on:
+  pull_request:
+    paths-ignore:
+      - "archive/**"
+      - "scripts/legacy/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The archives are most of the repository, and nothing here reads them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/archive/
+            !/scripts/legacy/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Pre-commit hooks
+        run: >-
+          pipx run --spec pre-commit==4.7.0 pre-commit run
+          --all-files --show-diff-on-failure
+      - name: Script tests
+        run: python -m unittest discover -s tests
+      - name: Lint workflow files
+        # The published image. The action form builds it again on every run.
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
