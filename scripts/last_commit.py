@@ -50,7 +50,7 @@ def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
             cmd += ["-F", f"{key}={value}"]
         else:
             cmd += ["-f", f"{key}={value}"]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
     if result.returncode != 0:
         sys.exit(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
     return json.loads(result.stdout)
@@ -65,7 +65,7 @@ def gh_graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
             cmd += ["-F", f"{key}={value}"]
         else:
             cmd += ["-f", f"{key}={value}"]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
     if result.returncode != 0:
         sys.exit(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
     payload = json.loads(result.stdout)
@@ -291,4 +291,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows would write a redirected report in a code page that lacks many letters.
+    sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())
