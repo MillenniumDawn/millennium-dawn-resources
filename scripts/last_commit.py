@@ -5,8 +5,8 @@ Combines two GitHub data sources to avoid the default-branch blind spot:
 
   * `search/commits`        — every commit on a repo's **default branch**,
                               lifetime data, no time window.
-  * `users/{u}/events/orgs/{o}` — PushEvents on **any branch** in the org,
-                              including feature branches, last ~90 days.
+  * `users/{u}/events/public` — pushes to **any branch**, including feature
+                              branches, last 30 days, up to 300 events.
 
 The two are merged per user and the more recent timestamp wins. Without the
 events source, anyone whose work lives on unmerged feature branches looks
@@ -116,7 +116,7 @@ def last_default_branch_commit(
 
     Important caveat: GitHub's search/commits endpoint only indexes commits
     on each repo's default branch. Feature-branch work is invisible here —
-    see `last_push_event_in_org` for that.
+    see `last_push_event` for that.
     """
     if repo:
         query = f"repo:{repo} author:{user}"
@@ -146,25 +146,42 @@ def last_default_branch_commit(
     }
 
 
-def last_push_event_in_org(user: str, org: str) -> dict[str, Any] | None:
-    """Most recent PushEvent by `user` within `org` across any branch.
+def user_events(user: str) -> list[dict[str, Any]]:
+    """The user's public events that GitHub still lists: 30 days, at most three pages."""
+    events: list[dict[str, Any]] = []
+    for page in range(1, 4):
+        # A page with fewer than 100 events need not be the last one.
+        found = gh_api(f"users/{user}/events/public", {"per_page": 100, "page": page})
+        if not found:
+            break
+        events.extend(found)
+    return events
 
-    Uses the public events feed (`/users/{u}/events/public`), which is
-    capped at ~300 events / 90 days. Filters down to events whose repo
-    belongs to `org`. Catches commits to feature branches that the
-    search/commits API does not index. Returns None if the user has no
-    qualifying PushEvent in the window.
+
+def is_push(event: dict[str, Any]) -> bool:
+    """GitHub lists the first push of a new branch only as the creation of that branch."""
+    if event["type"] == "CreateEvent":
+        return event["payload"]["ref_type"] == "branch"
+    return event["type"] == "PushEvent" and event["payload"]["ref"].startswith("refs/heads/")
+
+
+def last_push_event(user: str, *, org: str | None, repo: str | None) -> dict[str, Any] | None:
+    """Most recent push by `user` to any branch of `repo`, or of any repo in `org`.
+
+    Catches commits to feature branches that the search/commits API does not
+    index. Returns None if the listed events hold no such push.
     """
-    body = gh_api(f"users/{user}/events/public", {"per_page": 100})
-    if not isinstance(body, list):
-        return None
-    org_prefix = f"{org}/"
-    for event in body:
-        if event.get("type") != "PushEvent":
-            continue
-        repo_name = (event.get("repo") or {}).get("name") or ""
-        if not repo_name.startswith(org_prefix):
-            continue
+
+    def in_scope(event: dict[str, Any]) -> bool:
+        # GitHub ignores case in names, so --org and --repo can differ in case.
+        name = event["repo"]["name"].lower()
+        return name == repo.lower() if repo else name.startswith(f"{org}/".lower())
+
+    pushes = [event for event in user_events(user) if is_push(event) and in_scope(event)]
+    # GitHub doesn't list events strictly in the order of time.
+    event = max(pushes, key=lambda push: push["created_at"], default=None)
+    if event:
+        repo_name = event["repo"]["name"]
         payload = event.get("payload") or {}
         ref = payload.get("ref") or ""
         branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else ref
@@ -189,10 +206,9 @@ def last_push_event_in_org(user: str, org: str) -> dict[str, Any] | None:
 def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, Any] | None:
     """Combine the default-branch and PushEvent signals; return the newer one."""
     candidates: list[dict[str, Any]] = []
-    if org and not repo:
-        push = last_push_event_in_org(user, org)
-        if push:
-            candidates.append(push)
+    push = last_push_event(user, org=org, repo=repo)
+    if push:
+        candidates.append(push)
     commit = last_default_branch_commit(user, org=org, repo=repo)
     if commit:
         candidates.append(commit)

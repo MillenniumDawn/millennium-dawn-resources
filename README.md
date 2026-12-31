@@ -106,8 +106,8 @@ blind spot:
 
 - `search/commits` — lifetime data, but only indexes commits on each repo's
   default branch.
-- `users/{u}/events/public` — public PushEvents on any branch, last ~90 days
-  / 300 events.
+- `users/{u}/events/public` — pushes to any branch, last 30 days / 300 events.
+  GitHub can be up to 6 hours late with these.
 
 The more recent of the two wins per user, so feature-branch work in an open
 or unmerged branch still shows up.
