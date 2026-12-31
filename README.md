@@ -42,8 +42,8 @@ See the [branch archive index](archive/branches/README.md) for snapshot contents
 Reports who needs work assigned on a Millennium Dawn org project:
 
 1. Open project items (issues / PRs) with no assignee.
-2. Team members with zero project items assigned to them.
-3. Project assignees who are not on the team.
+2. Team members with no open project item assigned to them.
+3. Assignees of open project items who are not on the team.
 
 Uses the `gh` CLI for authentication — no hand-managed PAT.
 

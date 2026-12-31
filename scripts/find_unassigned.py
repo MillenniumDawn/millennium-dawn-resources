@@ -4,8 +4,8 @@
 Walks an org team's roster and the items on an organization ProjectV2 board,
 then reports three things:
   1. Open project items (issues / PRs) with no assignee.
-  2. Team members with zero project items assigned to them.
-  3. Project assignees who are not on the team.
+  2. Team members with no open project item assigned to them.
+  3. Assignees of open project items who are not on the team.
 
 Authentication is handled by the `gh` CLI, so the operator just needs to be
 logged in via `gh auth login` with `read:org` + `read:project` scopes. No
@@ -112,6 +112,7 @@ query($org: String!, $num: Int!, $cursor: String) {
 
 
 def project_items(org: str, project_number: int) -> tuple[list[dict[str, Any]], set[str]]:
+    """Every issue and PR on the board, and who is assigned to an open one."""
     items: list[dict[str, Any]] = []
     assignees: set[str] = set()
     cursor: str | None = None
@@ -141,7 +142,9 @@ def project_items(org: str, project_number: int) -> tuple[list[dict[str, Any]], 
                     "assignees": logins,
                 }
             )
-            assignees.update(logins)
+            # A closed or merged item is no work left to do.
+            if content["state"] == "OPEN":
+                assignees.update(logins)
         if not page["pageInfo"]["hasNextPage"]:
             return items, assignees
         cursor = page["pageInfo"]["endCursor"]
@@ -208,13 +211,13 @@ def main() -> int:
     print(f"Team '{args.team}' in '{args.org}' has {len(members)} members.")
     print(f"\nOpen project items with no assignee: {len(unassigned_open)}")
     for item in unassigned_open:
-        print(f"  #{item['number']:>5}  {item['title']}")
+        print(f"  {item['url']}  {item['title']}")
 
-    print(f"\nTeam members with zero assigned items: {len(members_idle)}")
+    print(f"\nTeam members with no open item: {len(members_idle)}")
     for login in members_idle:
         print(f"  {login}")
 
-    print(f"\nProject assignees not on the team: {len(outsiders)}")
+    print(f"\nAssignees of open items not on the team: {len(outsiders)}")
     for login in outsiders:
         print(f"  {login}")
 
