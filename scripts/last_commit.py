@@ -37,10 +37,15 @@ import json
 import os
 import subprocess
 import sys
+import time
 from typing import Any
 
 
-def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
+class GhError(Exception):
+    """GitHub refused a request, or gh couldn't reach it."""
+
+
+def gh_api(path: str, params: dict[str, Any], *, retry: bool = True) -> dict[str, Any]:
     """GET a REST endpoint through the gh CLI and return the parsed body."""
     cmd = ["gh", "api", "-X", "GET", path]
     for key, value in params.items():
@@ -52,7 +57,12 @@ def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
             cmd += ["-f", f"{key}={value}"]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        sys.exit(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
+        # GitHub allows 30 searches a minute, so a larger team hits this limit.
+        if retry and path.startswith("search/") and "rate limit" in result.stderr.lower():
+            print("GitHub's search limit is reached. Waiting one minute.", file=sys.stderr)
+            time.sleep(60)
+            return gh_api(path, params, retry=False)
+        raise GhError(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
     return json.loads(result.stdout)
 
 
@@ -233,8 +243,16 @@ def main() -> int:
 
     rows: list[dict[str, Any]] = []
     for login in users:
-        info = last_commit(login, org=args.org if not args.repo else None, repo=args.repo)
-        rows.append({"user": login, "last_commit": info})
+        row: dict[str, Any] = {"user": login, "last_commit": None}
+        try:
+            row["last_commit"] = last_commit(
+                login, org=args.org if not args.repo else None, repo=args.repo
+            )
+        except GhError as error:
+            if args.user:
+                sys.exit(str(error))
+            row["error"] = str(error)
+        rows.append(row)
 
     # Sort: users with no commits first (most stale), then by date ascending.
     rows.sort(
@@ -268,7 +286,9 @@ def main() -> int:
             if args.user:
                 print("  (no commits found)")
             else:
-                print(f"{row['user']:<24} {'(no commits)':<20} {'-':<24} {'-':<8} " f"{'-':<36} -")
+                date = "(failed)" if "error" in row else "(no commits)"
+                message = " ".join(row.get("error", "-").split())
+                print(f"{row['user']:<24} {date:<20} {'-':<24} {'-':<8} {'-':<36} {message}")
             continue
         date = info["date"][:19].replace("T", " ")
         branch = info.get("branch") or "(default)"
