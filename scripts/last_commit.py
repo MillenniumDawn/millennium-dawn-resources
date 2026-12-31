@@ -168,22 +168,34 @@ def last_push_event_in_org(user: str, org: str) -> dict[str, Any] | None:
         payload = event.get("payload") or {}
         ref = payload.get("ref") or ""
         branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else ref
-        commits = payload.get("commits") or []
-        head_commit = commits[-1] if commits else {}
-        # payload.head is the post-push tip; the commits[] array is empty on
-        # force-pushes and over-size pushes, so prefer payload.head for SHA.
-        sha = payload.get("head") or head_commit.get("sha") or ""
+        sha = payload.get("head") or ""
         return {
             "sha": sha[:7] if sha else "",
             "full_sha": sha,
             "date": event.get("created_at") or "",
             "repo": repo_name,
             "branch": branch,
-            "message": _first_line(head_commit.get("message")),
+            "message": "",
             "url": f"https://github.com/{repo_name}/commit/{sha}" if sha and repo_name else "",
             "source": "push-event",
         }
     return None
+
+
+def add_commit(push: dict[str, Any]) -> None:
+    """Look up what push events leave out: the message, and for a new branch also the SHA."""
+    path, ref = f"repos/{push['repo']}/commits", push["full_sha"] or push["branch"]
+    cmd = ["gh", "api", "-X", "GET", path, "-f", f"sha={ref}", "-F", "per_page=1"]
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
+    # The branch or commit can be gone by now. The push is still worth showing.
+    if result.returncode == 0:
+        commits = json.loads(result.stdout)
+        if not commits:
+            return
+        found = commits[0]
+        push["sha"], push["full_sha"] = found["sha"][:7], found["sha"]
+        push["message"] = _first_line(found["commit"]["message"])
+        push["url"] = found["html_url"]
 
 
 def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, Any] | None:
@@ -198,7 +210,10 @@ def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, An
         candidates.append(commit)
     if not candidates:
         return None
-    return max(candidates, key=lambda c: c["date"])
+    newest = max(candidates, key=lambda c: c["date"])
+    if newest["source"] == "push-event":
+        add_commit(newest)
+    return newest
 
 
 def main() -> int:
