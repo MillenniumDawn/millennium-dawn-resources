@@ -224,22 +224,33 @@ def last_push_event(user: str, *, org: str | None, repo: str | None) -> dict[str
         payload = event.get("payload") or {}
         ref = payload.get("ref") or ""
         branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else ref
-        commits = payload.get("commits") or []
-        head_commit = commits[-1] if commits else {}
-        # payload.head is the post-push tip; the commits[] array is empty on
-        # force-pushes and over-size pushes, so prefer payload.head for SHA.
-        sha = payload.get("head") or head_commit.get("sha") or ""
+        sha = payload.get("head") or ""
         return {
             "sha": sha[:7] if sha else "",
             "full_sha": sha,
             "date": event.get("created_at") or "",
             "repo": repo_name,
             "branch": branch,
-            "message": _first_line(head_commit.get("message")),
+            "message": "",
             "url": f"https://github.com/{repo_name}/commit/{sha}" if sha and repo_name else "",
             "source": "push-event",
         }
     return None
+
+
+def add_commit(push: dict[str, Any]) -> None:
+    """Look up the message for the SHA recorded in the event."""
+    sha = push["full_sha"]
+    if not sha:
+        # A branch creation has no SHA, and its tip may have changed since then.
+        return
+    path = f"repos/{push['repo']}/commits"
+    cmd = ["gh", "api", "-X", "GET", path, "-f", f"sha={sha}", "-F", "per_page=1"]
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
+    if result.returncode == 0:
+        commits = json.loads(result.stdout)
+        if commits and commits[0]["sha"] == sha:
+            push["message"] = _first_line(commits[0]["commit"]["message"])
 
 
 def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, Any] | None:
@@ -253,7 +264,10 @@ def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, An
         candidates.append(commit)
     if not candidates:
         return None
-    return max(candidates, key=lambda c: c["date"])
+    newest = max(candidates, key=lambda c: c["date"])
+    if newest["source"] == "push-event":
+        add_commit(newest)
+    return newest
 
 
 def main() -> int:
