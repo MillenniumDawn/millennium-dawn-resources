@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -41,11 +42,7 @@ import time
 from typing import Any
 
 
-class GhError(Exception):
-    """GitHub refused a request, or gh couldn't reach it."""
-
-
-def gh_api(path: str, params: dict[str, Any], *, retry: bool = True) -> dict[str, Any]:
+def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
     """GET a REST endpoint through the gh CLI and return the parsed body."""
     cmd = ["gh", "api", "-X", "GET", path]
     for key, value in params.items():
@@ -57,13 +54,24 @@ def gh_api(path: str, params: dict[str, Any], *, retry: bool = True) -> dict[str
             cmd += ["-f", f"{key}={value}"]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        # GitHub allows 30 searches a minute, so a larger team hits this limit.
-        if retry and path.startswith("search/") and "rate limit" in result.stderr.lower():
-            print("GitHub's search limit is reached. Waiting one minute.", file=sys.stderr)
-            time.sleep(60)
-            return gh_api(path, params, retry=False)
         raise GhError(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
     return json.loads(result.stdout)
+
+
+class GhError(Exception):
+    """GitHub refused a request, or gh couldn't reach it."""
+
+
+def search_retry_delay() -> int:
+    try:
+        limits = gh_api("rate_limit", {})
+        if isinstance(limits, dict):
+            search = limits["resources"]["search"]
+            if search["remaining"] == 0:
+                return max(1, math.ceil(search["reset"] - time.time()))
+    except (GhError, KeyError, TypeError, ValueError):
+        return 60
+    return 60
 
 
 def gh_graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -135,10 +143,16 @@ def last_default_branch_commit(
     else:
         query = f"author:{user}"
 
-    body = gh_api(
-        "search/commits",
-        {"q": query, "sort": "committer-date", "order": "desc", "per_page": 1},
-    )
+    params = {"q": query, "sort": "committer-date", "order": "desc", "per_page": 1}
+    try:
+        body = gh_api("search/commits", params)
+    except GhError as error:
+        if "rate limit" not in str(error).lower():
+            raise
+        delay = search_retry_delay()
+        print(f"GitHub's search limit is reached. Waiting {delay} seconds.", file=sys.stderr)
+        time.sleep(delay)
+        body = gh_api("search/commits", params)
     items = body.get("items") if isinstance(body, dict) else None
     if not items:
         return None

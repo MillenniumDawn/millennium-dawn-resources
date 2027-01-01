@@ -22,7 +22,7 @@ def commit(_login):
 
 
 class TeamRunTests(unittest.TestCase):
-    def run_script(self, members, search, *options):
+    def run_script(self, members, search, *options, search_limit=None):
         """Run the script against a stand-in for gh. `search` answers the commit search for a login."""
 
         def gh(cmd, **_):
@@ -32,6 +32,10 @@ class TeamRunTests(unittest.TestCase):
                 return answer({"data": {"organization": {"team": {"members": page}}}})
             if cmd[4].endswith("/events/public"):
                 return answer([])
+            if cmd[4] == "rate_limit":
+                if search_limit is None:
+                    return answer({}, "gh: Service Unavailable (HTTP 503)")
+                return answer({"resources": {"search": search_limit}})
             return search(cmd[6].rpartition("author:")[2])
 
         output = io.StringIO()
@@ -83,10 +87,21 @@ class TeamRunTests(unittest.TestCase):
                 return answer({}, "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n")
             return commit(login)
 
-        with mock.patch("time.sleep", side_effect=lambda _: searches.clear()) as sleep:
-            report = json.loads(self.run_script(members, search, "--team", "devs", "--json"))
+        with (
+            mock.patch("time.time", return_value=100.25),
+            mock.patch("time.sleep", side_effect=lambda _: searches.clear()) as sleep,
+        ):
+            output = self.run_script(
+                members,
+                search,
+                "--team",
+                "devs",
+                "--json",
+                search_limit={"remaining": 0, "reset": 108},
+            )
+        report = json.loads(output)
 
-        sleep.assert_called_once_with(60)
+        sleep.assert_called_once_with(8)
         self.assertEqual([row["user"] for row in report["results"] if row["last_commit"]], members)
 
 

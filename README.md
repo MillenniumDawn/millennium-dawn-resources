@@ -102,8 +102,9 @@ Same `gh` auth as `find_unassigned.py` — `read:org` (for `--team`) is enough;
 `read:project` is **not** required.
 
 If GitHub can't look up a member of a team, that row says `(failed)` with the
-reason (`error` in the JSON), and the run goes on. GitHub allows 30 searches a
-minute, so with a larger team the script waits a minute and then continues.
+reason (`error` in the JSON), and the run goes on. If the search limit is
+reached, the script waits until GitHub's reported reset time (or one minute if
+it can't determine the reset time) and retries that lookup once.
 
 The script merges two signals to avoid the search/commits API's default-branch
 blind spot:
