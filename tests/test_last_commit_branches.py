@@ -21,7 +21,7 @@ def event(kind, day, repo, payload):
 
 
 class BranchWorkTests(unittest.TestCase):
-    def last_branch(self, *pages, org="Org", repo=None):
+    def last_branch(self, *pages, org: str | None = "Org", repo: str | None = None):
         """The branch of the user's last work if GitHub lists these pages of events."""
 
         def gh(cmd, **_):
@@ -61,6 +61,12 @@ class BranchWorkTests(unittest.TestCase):
         tag = event("PushEvent", 4, "Org/mod", {"ref": "refs/tags/v2.0"})
         events = [tag, create("v1.0", 3, kind="tag"), create("feat/new", 2), push("fix/older", 1)]
         self.assertEqual(self.last_branch(events), "feat/new")
+
+    def test_a_push_with_a_sha_wins_a_tie_with_branch_creation(self):
+        events = [create("feat/new", 2), push("feat/new", 2)]
+        with mock.patch.object(last_commit, "user_events", return_value=events):
+            found = last_commit.last_push_event("alice", org="Org", repo=None)
+        self.assertEqual((found or {}).get("full_sha"), "a" * 40)
 
 
 if __name__ == "__main__":

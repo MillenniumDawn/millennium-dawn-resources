@@ -151,8 +151,8 @@ def user_events(user: str) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     for page in range(1, 4):
         # A page with fewer than 100 events need not be the last one.
-        found = gh_api(f"users/{user}/events/public", {"per_page": 100, "page": page})
-        if not found:
+        found: Any = gh_api(f"users/{user}/events/public", {"per_page": 100, "page": page})
+        if not isinstance(found, list) or not found:
             break
         events.extend(found)
     return events
@@ -178,8 +178,12 @@ def last_push_event(user: str, *, org: str | None, repo: str | None) -> dict[str
         return name == repo.lower() if repo else name.startswith(f"{org}/".lower())
 
     pushes = [event for event in user_events(user) if is_push(event) and in_scope(event)]
-    # GitHub doesn't list events strictly in the order of time.
-    event = max(pushes, key=lambda push: push["created_at"], default=None)
+    # Prefer the event with a recorded SHA when push and creation timestamps tie.
+    event = max(
+        pushes,
+        key=lambda push: (push["created_at"], bool(push["payload"].get("head"))),
+        default=None,
+    )
     if event:
         repo_name = event["repo"]["name"]
         payload = event.get("payload") or {}
