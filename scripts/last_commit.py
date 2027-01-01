@@ -40,7 +40,7 @@ import sys
 from typing import Any
 
 
-def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
+def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
     """GET a REST endpoint through the gh CLI and return the parsed body."""
     cmd = ["gh", "api", "-X", "GET", path]
     for key, value in params.items():
@@ -183,19 +183,18 @@ def last_push_event_in_org(user: str, org: str) -> dict[str, Any] | None:
 
 
 def add_commit(push: dict[str, Any]) -> None:
-    """Look up what push events leave out: the message, and for a new branch also the SHA."""
-    path, ref = f"repos/{push['repo']}/commits", push["full_sha"] or push["branch"]
-    cmd = ["gh", "api", "-X", "GET", path, "-f", f"sha={ref}", "-F", "per_page=1"]
+    """Look up the message for the SHA recorded in the event."""
+    sha = push["full_sha"]
+    if not sha:
+        # A branch creation has no SHA, and its tip may have changed since then.
+        return
+    path = f"repos/{push['repo']}/commits"
+    cmd = ["gh", "api", "-X", "GET", path, "-f", f"sha={sha}", "-F", "per_page=1"]
     result = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
-    # The branch or commit can be gone by now. The push is still worth showing.
     if result.returncode == 0:
         commits = json.loads(result.stdout)
-        if not commits:
-            return
-        found = commits[0]
-        push["sha"], push["full_sha"] = found["sha"][:7], found["sha"]
-        push["message"] = _first_line(found["commit"]["message"])
-        push["url"] = found["html_url"]
+        if commits and commits[0]["sha"] == sha:
+            push["message"] = _first_line(commits[0]["commit"]["message"])
 
 
 def last_commit(user: str, *, org: str | None, repo: str | None) -> dict[str, Any] | None:
