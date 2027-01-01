@@ -40,7 +40,7 @@ import sys
 from typing import Any
 
 
-def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
+def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
     """GET a REST endpoint through the gh CLI and return the parsed body."""
     cmd = ["gh", "api", "-X", "GET", path]
     for key, value in params.items():
@@ -292,5 +292,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     # Windows would write a redirected report in a code page that lacks many letters.
-    sys.stdout.reconfigure(encoding="utf-8")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8")
     raise SystemExit(main())

@@ -1,9 +1,13 @@
+import contextlib
+import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TITLE = "Fix Łódź and İzmir names"
 
@@ -55,6 +59,20 @@ class EncodingTests(unittest.TestCase):
             "search/commits": {"items": [{"sha": "a" * 40, "commit": commit}]},
         }
         self.assertIn(TITLE, self.run_script(answers, "last_commit.py", "--user", "alice"))
+
+    def test_help_with_stdout_that_cannot_be_reconfigured(self):
+        for script in ("find_unassigned.py", "last_commit.py"):
+            with self.subTest(script=script):
+                path = Path(__file__).parents[1] / "scripts" / script
+                output = io.StringIO()
+                with (
+                    mock.patch.object(sys, "argv", [str(path), "--help"]),
+                    contextlib.redirect_stdout(output),
+                    self.assertRaises(SystemExit) as exit_status,
+                ):
+                    runpy.run_path(str(path), run_name="__main__")
+                self.assertEqual(exit_status.exception.code, 0)
+                self.assertIn("usage:", output.getvalue())
 
 
 if __name__ == "__main__":
