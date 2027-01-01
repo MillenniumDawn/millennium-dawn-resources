@@ -33,6 +33,7 @@ default token). No PAT plumbing needed.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -127,6 +128,15 @@ def _first_line(text: str | None) -> str:
     return text.splitlines()[0]
 
 
+def _utc(date: str) -> str:
+    """The date in UTC, written like the ones of push events, so that both compare as text."""
+    if not date:
+        return ""
+    # Python reads a "Z" at the end only since 3.11.
+    moment = datetime.datetime.fromisoformat(date.replace("Z", "+00:00"))
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def last_default_branch_commit(
     user: str, *, org: str | None, repo: str | None
 ) -> dict[str, Any] | None:
@@ -161,7 +171,8 @@ def last_default_branch_commit(
     return {
         "sha": item["sha"][:7],
         "full_sha": item["sha"],
-        "date": (commit.get("committer") or {}).get("date", ""),
+        # In the time zone of whoever made the commit.
+        "date": _utc((commit.get("committer") or {}).get("date", "")),
         "repo": (item.get("repository") or {}).get("full_name", ""),
         "branch": "(default)",
         "message": _first_line(commit.get("message")),
