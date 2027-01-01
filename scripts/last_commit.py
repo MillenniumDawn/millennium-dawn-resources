@@ -34,13 +34,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
+import time
 from typing import Any
 
 
-def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
+def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:
     """GET a REST endpoint through the gh CLI and return the parsed body."""
     cmd = ["gh", "api", "-X", "GET", path]
     for key, value in params.items():
@@ -52,8 +54,24 @@ def gh_api(path: str, params: dict[str, Any]) -> dict[str, Any]:
             cmd += ["-f", f"{key}={value}"]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        sys.exit(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
+        raise GhError(f"gh api failed (exit {result.returncode}): {result.stderr.strip()}")
     return json.loads(result.stdout)
+
+
+class GhError(Exception):
+    """GitHub refused a request, or gh couldn't reach it."""
+
+
+def search_retry_delay() -> int:
+    try:
+        limits = gh_api("rate_limit", {})
+        if isinstance(limits, dict):
+            search = limits["resources"]["search"]
+            if search["remaining"] == 0:
+                return max(1, math.ceil(search["reset"] - time.time()))
+    except (GhError, KeyError, TypeError, ValueError):
+        return 60
+    return 60
 
 
 def gh_graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -125,10 +143,16 @@ def last_default_branch_commit(
     else:
         query = f"author:{user}"
 
-    body = gh_api(
-        "search/commits",
-        {"q": query, "sort": "committer-date", "order": "desc", "per_page": 1},
-    )
+    params = {"q": query, "sort": "committer-date", "order": "desc", "per_page": 1}
+    try:
+        body = gh_api("search/commits", params)
+    except GhError as error:
+        if "rate limit" not in str(error).lower():
+            raise
+        delay = search_retry_delay()
+        print(f"GitHub's search limit is reached. Waiting {delay} seconds.", file=sys.stderr)
+        time.sleep(delay)
+        body = gh_api("search/commits", params)
     items = body.get("items") if isinstance(body, dict) else None
     if not items:
         return None
@@ -233,8 +257,16 @@ def main() -> int:
 
     rows: list[dict[str, Any]] = []
     for login in users:
-        info = last_commit(login, org=args.org if not args.repo else None, repo=args.repo)
-        rows.append({"user": login, "last_commit": info})
+        row: dict[str, Any] = {"user": login, "last_commit": None}
+        try:
+            row["last_commit"] = last_commit(
+                login, org=args.org if not args.repo else None, repo=args.repo
+            )
+        except GhError as error:
+            if args.user:
+                sys.exit(str(error))
+            row["error"] = str(error)
+        rows.append(row)
 
     # Sort: users with no commits first (most stale), then by date ascending.
     rows.sort(
@@ -268,7 +300,9 @@ def main() -> int:
             if args.user:
                 print("  (no commits found)")
             else:
-                print(f"{row['user']:<24} {'(no commits)':<20} {'-':<24} {'-':<8} " f"{'-':<36} -")
+                date = "(failed)" if "error" in row else "(no commits)"
+                message = " ".join(row.get("error", "-").split())
+                print(f"{row['user']:<24} {date:<20} {'-':<24} {'-':<8} {'-':<36} {message}")
             continue
         date = info["date"][:19].replace("T", " ")
         branch = info.get("branch") or "(default)"
